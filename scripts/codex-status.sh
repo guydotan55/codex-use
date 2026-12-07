@@ -8,7 +8,10 @@ usage() {
 Usage:
   codex-status.sh <attempt_dir>             human summary (state, elapsed, last item, commits, dirty files, model)
   codex-status.sh --started <attempt_dir>   exit 0 once Codex has started a turn (or already failed/exited)
-  codex-status.sh --terminal <attempt_dir>  exit 0 once the attempt is over (turn.completed/failed, exit_code, or pid gone)
+  codex-status.sh --terminal <attempt_dir> [--usage-stop <1-100>]
+                                            exit 0 once the attempt is over (turn.completed/failed, exit_code, or pid gone);
+                                            with --usage-stop, also once Codex's 5-hour or weekly usage (from this
+                                            run's own rollout) is at or above the value
   codex-status.sh --audit <run_dir>         compare the main repository's refs with refs_before; exit 2 on a breach
   codex-status.sh --list                    every run in active.json: running / finished-unreported / died
   codex-status.sh --finish <attempt_dir>    write END line to runs.log, record usage in meta.json, drop from active.json
@@ -16,11 +19,19 @@ Usage:
 --started and --terminal print one line when they succeed and nothing otherwise,
 so they fit an until-loop inside a Monitor. Every mode also persists the run's
 thread_id into run.json the first time a thread.started event is seen.
+
+--terminal lines:
+  TERMINAL <outcome> exit_code=<c> <attempt>    outcome: finished-ok, finished-failed, finishing, died,
+                                                or limit-hit (an error/turn.failed event says "hit your
+                                                usage limit" and exit_code is 1)
+  TERMINAL usage-high primary=<p> secondary=<s> <attempt>
+                                                only with --usage-stop, only while the attempt is not over
 EOF
 }
 
 STATE="${CODEX_USE_STATE:-$HOME/.codex-use}"   # override only for tests
-CODEX_SESSIONS="${CODEX_HOME:-$HOME/.codex}/sessions"
+CODEX_SESSIONS="${CODEX_USE_SESSIONS:-${CODEX_HOME:-$HOME/.codex}/sessions}"   # override only for tests
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 die() { echo "codex-status: $*" >&2; exit 1; }
 now_iso() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 jq_inplace() { local f="$1"; shift; jq "$@" "$f" > "$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"; }
@@ -155,15 +166,45 @@ started() {
   exit 1
 }
 
-terminal() {
+limit_hit() { # an error / turn.failed event (never command output) says the usage limit was hit
+  [ -s "$EV" ] || return 1
+  (grep -E '"type":"(error|turn\.failed)"' "$EV" || true) | jq -R '
+    fromjson? | select(.type == "error" or .type == "turn.failed")
+    | (.message // .error.message // "") | strings | ascii_downcase
+    | select(contains("hit your usage limit"))' 2>/dev/null | grep -q .
+}
+
+outcome() { # state_of, or limit-hit when the usage limit ended the run with exit code 1
+  if [ "$(cat "$ATT/exit_code" 2>/dev/null || true)" = "1" ] && limit_hit; then echo limit-hit; else state_of; fi
+}
+
+run_rollout() { # this run's own Codex rollout file, or nothing
+  local thread
+  thread=$(jq -r '.thread_id // empty' "$RUN/run.json")
+  [ -n "$thread" ] && [ -d "$CODEX_SESSIONS" ] || return 0
+  find "$CODEX_SESSIONS" -type f -name "rollout-*-$thread.jsonl" 2>/dev/null | head -1 || true
+}
+
+terminal() { # $1=attempt  $2=usage-stop percent (optional)
   load_attempt "$1"
-  if [ -f "$ATT/exit_code" ]; then echo "TERMINAL $(state_of) exit_code=$(cat "$ATT/exit_code") $ATT"; exit 0; fi
+  local stop="${2:-}"
+  if [ -f "$ATT/exit_code" ]; then echo "TERMINAL $(outcome) exit_code=$(cat "$ATT/exit_code") $ATT"; exit 0; fi
   if has_event 'turn\.completed|turn\.failed'; then
     # the turn is over; give the wrapper up to 10 s to publish exit_code and -o
     local i; for i in 1 2 3 4 5 6 7 8 9 10; do [ -f "$ATT/exit_code" ] && break; sleep 1; done
-    echo "TERMINAL $(state_of) exit_code=$(cat "$ATT/exit_code" 2>/dev/null || echo none) $ATT"; exit 0
+    echo "TERMINAL $(outcome) exit_code=$(cat "$ATT/exit_code" 2>/dev/null || echo none) $ATT"; exit 0
   fi
   if ! pid_alive; then echo "TERMINAL died (pid gone, no exit_code) $ATT"; exit 0; fi
+  if [ -n "$stop" ]; then
+    local rollout u p sec
+    rollout=$(run_rollout)
+    if [ -n "$rollout" ] && u=$(bash "$SCRIPT_DIR/codex-usage.sh" --rollout "$rollout" --json 2>/dev/null); then
+      p=$(jq -r '.primary' <<<"$u"); sec=$(jq -r '.secondary' <<<"$u")
+      if { [ "$p" != unknown ] && [ "$p" -ge "$stop" ]; } || { [ "$sec" != unknown ] && [ "$sec" -ge "$stop" ]; }; then
+        echo "TERMINAL usage-high primary=$p secondary=$sec $ATT"; exit 0
+      fi
+    fi
+  fi
   exit 1
 }
 
@@ -233,7 +274,13 @@ finish() {
 case "$1" in
   -h|--help) usage ;;
   --started) [ $# -eq 2 ] || die "--started needs <attempt_dir>"; started "$2" ;;
-  --terminal) [ $# -eq 2 ] || die "--terminal needs <attempt_dir>"; terminal "$2" ;;
+  --terminal)
+    if [ $# -eq 2 ]; then terminal "$2"
+    elif [ $# -eq 4 ] && [ "$3" = "--usage-stop" ]; then
+      case "$4" in ''|*[!0-9]*) die "--usage-stop needs a whole percent from 1 to 100, got '$4'" ;; esac
+      [ "$4" -ge 1 ] && [ "$4" -le 100 ] || die "--usage-stop needs a whole percent from 1 to 100, got '$4'"
+      terminal "$2" "$((10#$4))"
+    else die "--terminal needs <attempt_dir> [--usage-stop <1-100>]"; fi ;;
   --audit) [ $# -eq 2 ] || die "--audit needs <run_dir>"; audit "$2" ;;
   --list) list ;;
   --finish) [ $# -eq 2 ] || die "--finish needs <attempt_dir>"; finish "$2" ;;
