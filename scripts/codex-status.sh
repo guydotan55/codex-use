@@ -12,7 +12,10 @@ Usage:
                                             exit 0 once the attempt is over (turn.completed/failed, exit_code, or pid gone);
                                             with --usage-stop, also once Codex's 5-hour or weekly usage (from this
                                             run's own rollout) is at or above the value
-  codex-status.sh --audit <run_dir>         compare the main repository's refs with refs_before; exit 2 on a breach
+  codex-status.sh --audit <run_dir> [--refs <list>]
+                                            compare the main repository's refs with refs_before; exit 2 on a breach.
+                                            --refs: comma-separated from heads,tags,remotes; compare only
+                                            refs/<name>/* (default: every ref). Records last_audit in run.json
   codex-status.sh --list                    every run in active.json: running / finished-unreported / died
   codex-status.sh --finish <attempt_dir>    write END line to runs.log, record usage in meta.json, drop from active.json
 
@@ -208,20 +211,35 @@ terminal() { # $1=attempt  $2=usage-stop percent (optional)
   exit 1
 }
 
-audit() {
+valid_refs() { # comma-separated names from heads,tags,remotes; no empty items
+  local IFS=, n
+  [ -n "$1" ] || return 1
+  case "$1" in ,*|*,|*,,*) return 1 ;; esac
+  for n in $1; do case "$n" in heads|tags|remotes) ;; *) return 1 ;; esac; done
+}
+
+audit() { # $1=run dir  $2=refs list (optional; default every ref)
   local run; run=$(cd "$1" 2>/dev/null && pwd -P) || die "run dir not found: $1"
   local rj="$run/run.json"; [ -f "$rj" ] || die "no run.json in $run"
+  local scope="${2:-all}"
   local common branch; common=$(jq -r '.git_common_dir // empty' "$rj"); branch=$(jq -r '.branch // empty' "$rj")
-  [ -n "$common" ] || { echo "AUDIT SKIPPED: not a git run"; exit 0; }
+  if [ -z "$common" ]; then
+    jq_inplace "$rj" --arg at "$(now_iso)" --arg s "$scope" '.last_audit = {at: $at, refs: $s, breach: false}'
+    echo "AUDIT SKIPPED: not a git run"; exit 0
+  fi
   local now; now=$(git --git-dir="$common" for-each-ref --format='%(refname) %(objectname)' \
       | jq -Rn '[inputs | split(" ") | {key: .[0], value: .[1]}] | from_entries')
   local out
-  out=$(jq -rn --argjson b "$(jq '.refs_before' "$rj")" --argjson a "$now" --arg own "refs/heads/$branch" '
-    ([$b, $a] | map(keys) | add | unique)[] as $r
+  out=$(jq -rn --argjson b "$(jq '.refs_before' "$rj")" --argjson a "$now" --arg own "refs/heads/$branch" --arg scope "$scope" '
+    (if $scope == "all" then null else ($scope | split(",") | map("refs/\(.)/")) end) as $prefixes
+    | ([$b, $a] | map(keys) | add | unique)[] as $r
     | select($r != $own)
+    | select($prefixes == null or any($prefixes[]; . as $p | $r | startswith($p)))
     | select($b[$r] != $a[$r])
     | "**BREACH** \($r): \($b[$r] // "absent") -> \($a[$r] // "deleted")"')
-  local ownb owna
+  local ownb owna breach=false
+  [ -z "$out" ] || breach=true
+  jq_inplace "$rj" --arg at "$(now_iso)" --arg s "$scope" --argjson br "$breach" '.last_audit = {at: $at, refs: $s, breach: $br}'
   ownb=$(jq -r --arg own "refs/heads/$branch" '.refs_before[$own] // "absent"' "$rj")
   owna=$(jq -r --arg own "refs/heads/$branch" '.[$own] // "deleted"' <<<"$now")
   echo "run branch refs/heads/$branch: ${ownb:0:9} -> ${owna:0:9}"
@@ -281,7 +299,12 @@ case "$1" in
       [ "$4" -ge 1 ] && [ "$4" -le 100 ] || die "--usage-stop needs a whole percent from 1 to 100, got '$4'"
       terminal "$2" "$((10#$4))"
     else die "--terminal needs <attempt_dir> [--usage-stop <1-100>]"; fi ;;
-  --audit) [ $# -eq 2 ] || die "--audit needs <run_dir>"; audit "$2" ;;
+  --audit)
+    if [ $# -eq 2 ]; then audit "$2"
+    elif [ $# -eq 4 ] && [ "$3" = "--refs" ]; then
+      valid_refs "$4" || die "--refs takes a comma-separated list from heads,tags,remotes, got '$4'"
+      audit "$2" "$4"
+    else die "--audit needs <run_dir> [--refs heads,tags,remotes]"; fi ;;
   --list) list ;;
   --finish) [ $# -eq 2 ] || die "--finish needs <attempt_dir>"; finish "$2" ;;
   -*) usage >&2; exit 2 ;;
