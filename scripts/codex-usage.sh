@@ -15,8 +15,8 @@ Text output:  primary=<pct|unknown> secondary=<pct|unknown>
 Source: without --rollout, the 20 newest rollout-*.jsonl files under the
 sessions dir (plus rollout-*.jsonl.zst when zstd is on PATH); the newest file
 holding a codex entry wins. --rollout reads one file only (a run's own rollout).
-Only entries with rate_limits.limit_id == "codex" count; premium/null entries
-are ignored.
+Only entries with rate_limits.limit_id == "codex" and a non-null primary or
+secondary window count; premium/null entries are ignored.
 
 A window is "unknown" when it is null, when its resets_at has passed, or when
 the reading is below 90 and older than 15 minutes (usage only rises until the
@@ -47,13 +47,15 @@ command -v jq >/dev/null 2>&1 || { echo "codex-usage: jq not found" >&2; exit 2;
 HAVE_ZSTD=0
 command -v zstd >/dev/null 2>&1 && HAVE_ZSTD=1
 
-# last_entry <file>: the last line whose rate_limits.limit_id is "codex", or nothing.
+# last_entry <file>: the last line whose rate_limits.limit_id is "codex" with a
+# non-null primary or secondary window, or nothing.
 last_entry() {
   case "$1" in
     *.zst) [ "$HAVE_ZSTD" -eq 1 ] || return 0
            { zstd -dcq "$1" 2>/dev/null || true; } | { grep -F '"rate_limits"' || true; } ;;
     *)     { grep -F '"rate_limits"' "$1" 2>/dev/null || true; } ;;
-  esac | jq -cR 'fromjson? | select(.payload.rate_limits.limit_id? == "codex")' 2>/dev/null | tail -1 || true
+  esac | jq -cR 'fromjson? | select(.payload.rate_limits.limit_id? == "codex")
+      | select(.payload.rate_limits.primary != null or .payload.rate_limits.secondary != null)' 2>/dev/null | tail -1 || true
 }
 
 # newest_rollouts: up to 20 candidate files, newest mtime first.

@@ -110,3 +110,18 @@ write_rollout "$(rf a)" $((NOW-60)) 40 $((NOW+3600)) 41 $((NOW+86400))
 printf '{"timestamp":"2026-12-08T10:00:00.000Z","type":"event_msg","payload":{"rate_limits":{"limit_id":"codex","primary":{"used_per' >> "$(rf a)"
 assert_eq "$(bash "$U")" "primary=40 secondary=41"
 pass
+
+CASE=null_codex_entry_does_not_hide_older_reading
+new_sessions
+write_rollout "$(rf a)" $((NOW-120)) 91 $((NOW+3600)) 30 $((NOW+86400))
+write_rollout "$(rf a)" $((NOW-60)) null 0 null 0
+assert_eq "$(bash "$U")" "primary=91 secondary=30" "same file"
+new_sessions
+older=$(rf older); newer=$(rf newer)
+write_rollout "$older" $((NOW-120)) 92 $((NOW+3600)) 93 $((NOW+86400))
+write_rollout "$newer" $((NOW-60)) null 0 null 0
+set_mtime "$older" $(( $(date +%s) - 600 ))
+j=$(bash "$U" --json)
+assert_eq "$(jq -c '[.primary, .secondary]' <<<"$j")" "[92,93]" "older file"
+assert_eq "$(jq -r .source <<<"$j")" "$older" "source"
+pass
