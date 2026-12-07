@@ -160,6 +160,7 @@ for img in ${IMAGES[@]+"${IMAGES[@]}"}; do [ -f "$img" ] || die "image not found
 # --- run + attempt dirs -----------------------------------------------------------
 if [ -z "$RUN_DIR" ]; then
   [ -n "$SLUG" ] || SLUG=$(basename "$DIR")
+  # shellcheck disable=SC2018,SC2019  # slugs are ASCII on purpose
   SLUG=$(printf '%s' "$SLUG" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9-' '-' | sed 's/--*/-/g; s/^-//; s/-$//' | cut -c1-40)
   [ -n "$SLUG" ] || SLUG=run
   HEX=$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')
@@ -177,6 +178,7 @@ if [ -z "$RUN_DIR" ]; then
        thread_id:null, git_common_dir:$common, refs_before:$refs, created:$created}' > "$RUN_DIR/run.json"
   N=1
 else
+  # shellcheck disable=SC2012  # attempt-N names are ours, digits only
   N=$(( $(ls -d "$RUN_DIR"/attempt-* 2>/dev/null | sed 's/.*attempt-//' | sort -n | tail -1) + 1 ))
 fi
 ATT="$RUN_DIR/attempt-$N"
