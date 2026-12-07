@@ -17,9 +17,12 @@ Checks, in order:
      cache's client_version differs from `codex --version`, then refreshed by a
      one-word read-only probe in a temp dir (skip with --no-refresh)
   5. ~/.codex-use/last.json and recent models from ~/.codex-use/runs.log
+  6. Codex usage, 5-hour (primary) and weekly (secondary) percent, read by
+     codex-usage.sh from Codex's rollout files; "unknown" when there is no
+     fresh reading. A failed read is a warning, never a hard failure.
 
 Output: one JSON object (ok, version, logged_in, models[], last, recent_models,
-warnings[]). Exit 0 = usable, 1 = hard failure.
+usage {primary, secondary}, warnings[]). Exit 0 = usable, 1 = hard failure.
 EOF
 }
 
@@ -141,13 +144,23 @@ if [ -f "$STATE/runs.log" ]; then
     | jq -R . | jq -sc --argjson m "$MODELS" '[.[] | select(. as $s | $m | any(.slug == $s))]')
 fi
 
+# 6. Codex usage (5-hour / weekly); never a hard failure
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+USAGE='{"primary":"unknown","secondary":"unknown"}'
+if U=$(bash "$SCRIPT_DIR/codex-usage.sh" --json 2>/dev/null) \
+   && U=$(jq -ce '{primary, secondary} | select(all(.[]; type == "number" or . == "unknown"))' <<<"$U" 2>/dev/null); then
+  USAGE="$U"
+else
+  warn "could not read Codex usage; reporting it as unknown"
+fi
+
 jq -n \
   --arg path "$CODEX_PATH" --arg version "$VERSION" --arg login "$LOGIN_TEXT" \
   --arg cache "$CACHE" --arg cache_version "$CACHE_VERSION" \
   --argjson stale "$CACHE_STALE" --argjson refreshed "$CACHE_REFRESHED" \
   --argjson models "$MODELS" --argjson last "$LAST" --argjson recent "$RECENT" \
-  --argjson warnings "$WARNINGS" \
+  --argjson usage "$USAGE" --argjson warnings "$WARNINGS" \
   '{ok:true, codex_path:$path, version:$version, logged_in:true, login_text:$login,
     flags_ok:true, cache:$cache, cache_client_version:$cache_version,
     cache_stale:$stale, cache_refreshed:$refreshed,
-    models:$models, last:$last, recent_models:$recent, warnings:$warnings}'
+    models:$models, last:$last, recent_models:$recent, usage:$usage, warnings:$warnings}'
