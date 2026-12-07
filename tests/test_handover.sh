@@ -194,6 +194,18 @@ assert_eq "$(tree_state)" "$s" "other branch tree"
 [ ! -e "$RUN/codex-wip.patch" ] || fail "patch written on a refusal"
 pass
 
+CASE=dir_must_be_the_worktree_root
+new_env; make_dirty
+jq '.dir = $d' --arg d "$WT/docs" "$RUN/run.json" > "$T/rj" && mv "$T/rj" "$RUN/run.json"
+s=$(tree_state)
+run_h "$MAIN" "$ATT"
+assert_eq "$RC" 1 "subdirectory dir"
+assert_contains "$ERR" "HANDOVER REFUSED"
+assert_eq "$(tree_state)" "$s" "tree"
+[ -f "$WT/new.txt" ] || fail "untracked file removed"
+[ ! -e "$RUN/codex-wip.patch" ] || fail "patch written on a refusal"
+pass
+
 # fake_git <cwd>: a long-running process named "git" with that cwd.
 fake_git() {
   local fake="$T/fakebin"

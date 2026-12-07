@@ -15,7 +15,8 @@ codex-status.sh --audit <run>. Every git command runs as `git -C <dir>`, with
 Steps, in order:
   1. refuse unless meta.json .finished is set and run.json .last_audit.at is
      at or after it (so --finish and --audit both ran and Codex is not writing)
-  2. refuse unless <dir> is on the run's branch (not main/master, not detached)
+  2. refuse unless <dir> is the worktree root and on the run's branch
+     (not main/master, not detached)
   3. a leftover index.lock is removed only when no git process has its cwd
      inside <dir>; otherwise refuse
   4. git add -A, then git diff --cached --binary HEAD > <run>/codex-wip.patch
@@ -73,6 +74,11 @@ META="$ATT/meta.json"; RJ="$RUN/run.json"
 DIR=$(jq -r '.dir // empty' "$RJ"); BRANCH=$(jq -r '.branch // empty' "$RJ"); START_SHA=$(jq -r '.start_sha // empty' "$RJ")
 [ -n "$DIR" ] && [ -d "$DIR" ] || refuse "run dir from run.json not found: ${DIR:-none}"
 DIR=$(cd "$DIR" && pwd -P)
+# reset --hard acts on the whole worktree but clean -fd only below the cwd, so
+# DIR must be the worktree root itself
+TOP=$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null) || refuse "$DIR is not inside a git worktree"
+TOP=$(cd "$TOP" && pwd -P)
+[ "$TOP" = "$DIR" ] || refuse "run.json dir $DIR is not the worktree root ($TOP)"
 if [ -n "$PLAN" ]; then [ -f "$PLAN" ] && [ -r "$PLAN" ] || refuse "plan not readable: $PLAN"; fi
 
 # 1. --finish and --audit ran, in that order
