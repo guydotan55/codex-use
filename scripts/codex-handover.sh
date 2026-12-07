@@ -120,12 +120,15 @@ RANGE="HEAD"; [ -z "$START_SHA" ] || RANGE="$START_SHA..HEAD"
 LOG=$(git -C "$DIR" log --format='%(trailers:key=Plan-Task,valueonly)' "$RANGE" 2>/dev/null) \
   || plan_error "cannot read the commits $RANGE in $DIR"
 TRAILERS=$(printf '%s\n' "$LOG" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | { grep -v '^$' || true; })
-# numbered items after FINDINGS:, up to the next field label (DON'T:, DONE WHEN:, ENVIRONMENT ...)
+# numbered items after FINDINGS:, up to the next field label of the brief
+# template (GOAL: WHY: CONTEXT: DO: DON'T: DONE WHEN: REPORT: ENVIRONMENT,
+# FINAL REPORT, or a "<same ENVIRONMENT/FINAL REPORT block>" line). Other
+# capitalised lines (NOTE: ...) are part of a finding.
 FINDINGS=""
 if [ -f "$ATT/brief.md" ]; then
   FINDINGS=$(awk '
     /^[[:space:]]*FINDINGS:/ { inf = 1; next }
-    inf && (/^[A-Z][A-Z'"'"' _-]*:/ || /^[A-Z][A-Z _-]+$/) { inf = 0 }
+    inf && (/^(GOAL|WHY|CONTEXT|DO|DON'"'"'T|DONE WHEN|REPORT):/ || /^(ENVIRONMENT|FINAL REPORT)([[:space:]]|$)/ || /^<same (ENVIRONMENT|FINAL REPORT)/) { inf = 0 }
     inf && /^[[:space:]]*[0-9]+[.)][[:space:]]/ { s = $0; sub(/^[[:space:]]*/, "", s); sub(/[.)].*/, "", s); print s + 0 }
   ' "$ATT/brief.md" | sort -n | uniq)
 fi

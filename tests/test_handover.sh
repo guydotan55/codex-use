@@ -271,6 +271,35 @@ assert_eq "$RC" 3 "unknown fix-7"
 assert_contains "$ERR" "fix-7"
 pass
 
+CASE=findings_with_caps_continuation_lines
+new_env
+cat > "$ATT/brief.md" <<'EOF'
+GOAL: fix the review findings below, one commit per finding
+FINDINGS:
+1. src.txt:1 — wrong — right
+2. src.txt:2 — wrong
+NOTE: this belongs to finding 2
+   WARNING: so does this
+3. src.txt:3 — wrong — right
+4. src.txt:4 — wrong — right
+DON'T: anything not listed above
+1. not a finding (after DON'T)
+DONE WHEN: every finding fixed and committed; tests still pass
+ENVIRONMENT
+- You run with no sandbox
+FINAL REPORT (this exact structure)
+## Done
+EOF
+wt_commit a.txt -m "fix one" --trailer "Plan-Task: fix-1"
+wt_commit a.txt -m "fix three" --trailer "Plan-Task: fix-3"
+run_h "$MAIN" "$ATT" --plan "$WT/docs/plan.md"
+assert_eq "$RC" 0 "exit ($ERR)"
+assert_contains "$OUT" "OPEN_FINDING 2"
+assert_contains "$OUT" "OPEN_FINDING 4"
+assert_not_contains "$OUT" "OPEN_FINDING 1"
+assert_not_contains "$OUT" "OPEN_FINDING 3"
+pass
+
 CASE=usage_errors
 new_env
 run_h "$MAIN"; [ "$RC" -ne 0 ] || fail "no args exit 0"
