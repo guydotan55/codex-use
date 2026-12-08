@@ -141,6 +141,40 @@ validate the model id before the API call, and an `item.completed` of type
 `error` can be a non-fatal warning that arrives before `turn.started`. Its
 `error.message` is itself a JSON string; show it verbatim.
 
+## Usage limit reached
+
+When the account runs out of Codex usage mid-run, the stream ends with:
+
+```
+{"type":"error","message":"You’ve hit your usage limit. Upgrade to Pro (...), visit ... to purchase more credits or try again at 3:41 PM."}
+{"type":"turn.failed","error":{"message":"<same text>"}}
+```
+
+and exit code 1. `codex-status.sh --terminal` reports this as `limit-hit`. It
+only looks at top-level `error` / `turn.failed` events: the same words inside a
+command's `aggregated_output` (a test fixture, a log) never count.
+
+## Usage in rollout files (`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`)
+
+Codex records its rate limits in its own session rollouts (not in the
+`--json` stream). One line per update, in this shape (`info` trimmed):
+
+```
+{"timestamp":"2026-11-23T22:49:16.483Z","ordinal":20,"type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"limit_id":"codex","limit_name":null,"primary":{"used_percent":1.0,"window_minutes":300,"resets_at":1795492093},"secondary":{"used_percent":25.0,"window_minutes":10080,"resets_at":1795556927},"credits":{"has_credits":false,"unlimited":false,"balance":"0"},"individual_limit":null,"spend_control_reached":null,"plan_type":"plus","rate_limit_reached_type":null}}}
+```
+
+- `primary` is the 5-hour window (300 min), `secondary` the weekly one (10080 min);
+  `resets_at` is epoch seconds; `timestamp` has milliseconds (jq 1.7's
+  `fromdateiso8601` needs them stripped first).
+- Entries with `"limit_id":"premium"` and `null` windows also appear; only
+  `"limit_id":"codex"` counts.
+- A run's own rollout is `rollout-*-<thread_id>.jsonl`. Older rollouts are
+  compressed to `.jsonl.zst` and are readable only with `zstd`.
+
+`codex-usage.sh` applies the freshness rules: a reading of 90% or more counts at
+any age until `resets_at`; a lower reading older than 15 minutes, or any reading
+past its `resets_at`, is `unknown`.
+
 ## Login
 
 `codex login status` prints `Logged in using ChatGPT` when logged in.

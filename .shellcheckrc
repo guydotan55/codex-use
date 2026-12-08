@@ -1,0 +1,4 @@
+# jq programs are single-quoted on purpose: $vars inside them are jq variables.
+disable=SC2016
+# let tests/*.sh follow `. "$(dirname "$0")/lib.sh"`
+source-path=SCRIPTDIR

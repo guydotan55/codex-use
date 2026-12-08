@@ -86,7 +86,7 @@ If you install somewhere other than `~/.claude/skills/codex-use`, adjust the `S=
 - After a review, "have codex fix these": resumes the same thread as `attempt-2`.
 - "stop codex": stops the attempt cleanly.
 
-The scripts also work standalone (all have `--help`): `codex-preflight.sh`, `codex-launch.sh`, `codex-status.sh`, `codex-stop.sh`.
+The scripts also work standalone (all have `--help`): `codex-preflight.sh`, `codex-launch.sh`, `codex-status.sh`, `codex-stop.sh`, `codex-usage.sh`, `codex-handover.sh`.
 
 ## How it works
 
@@ -121,7 +121,7 @@ Use a disposable worktree and review the diff before pushing. See also [SECURITY
 
 **Does it work on Linux?** It is written to, and the known macOS-only calls have fallbacks, but only macOS has been tested. Reports welcome.
 
-**Can I use it without Claude Code?** Yes. The four scripts are plain bash and run standalone. You lose the dialog, the plan handoff and the review step.
+**Can I use it without Claude Code?** Yes. The six scripts are plain bash and run standalone. You lose the dialog, the plan handoff and the review step.
 
 **What does it cost?** The skill itself is free. Codex usage counts against your Codex plan; the status output shows token usage per run.
 
